@@ -111,7 +111,7 @@ class GlosbeScraper:
             dict: {word: {"es_meaning": ..., "examples": [...]}}.
         """
         self.discover_urls()
-        self.scrape_urls()
+        self.data = self.scrape_urls()
         return self.data
 
     def __repr__(self):
