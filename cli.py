@@ -1,0 +1,100 @@
+"""Command-line interface for the Glosbe scraper.
+
+Usage:
+
+    glosbe-scraper --from en --to es --max-urls 5 --sleep 1.0 --output results.json
+"""
+
+import argparse
+import json
+import sys
+
+from glosbe_scraper import GlosbeScraper
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(
+        prog="glosbe-scraper",
+        description="Scrape word meanings and examples from Glosbe between two languages.",
+    )
+    parser.add_argument(
+        "--from",
+        dest="from_lang",
+        required=True,
+        help="Source language code (e.g. en, es, fr).",
+    )
+    parser.add_argument(
+        "--to",
+        dest="to_lang",
+        required=True,
+        help="Target language code (e.g. en, es, fr).",
+    )
+    parser.add_argument(
+        "--max-urls",
+        type=int,
+        default=None,
+        help="Maximum number of word URLs to discover and scrape.",
+    )
+    parser.add_argument(
+        "--sleep",
+        type=float,
+        default=1.0,
+        help="Seconds to sleep between word requests (default: 1.0).",
+    )
+    parser.add_argument(
+        "--browser",
+        choices=["chrome", "firefox"],
+        default="firefox",
+        help="Browser to use with selenium (default: firefox).",
+    )
+    parser.add_argument(
+        "--headless",
+        action="store_true",
+        dest="headless",
+        default=True,
+        help="Run browser headless (default).",
+    )
+    parser.add_argument(
+        "--headed",
+        action="store_false",
+        dest="headless",
+        help="Run browser with a UI (overrides --headless).",
+    )
+    parser.add_argument(
+        "--output",
+        default=None,
+        help="Write results to this JSON file (default: print to stdout).",
+    )
+    return parser
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    scraper = GlosbeScraper(
+        from_lang=args.from_lang,
+        to_lang=args.to_lang,
+        max_urls=args.max_urls,
+        sleep_time=args.sleep,
+        browser=args.browser,
+        headless=args.headless,
+    )
+
+    data = scraper.run()
+
+    output = json.dumps(data, ensure_ascii=False, indent=2)
+
+    if args.output:
+        with open(args.output, "w", encoding="utf-8") as f:
+            f.write(output)
+            f.write("\n")
+        print(f"Wrote {len(data)} words to {args.output}", file=sys.stderr)
+    else:
+        print(output)
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

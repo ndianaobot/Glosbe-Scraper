@@ -34,9 +34,42 @@ print(data)
 glosbe-scraper --from en --to es --max-urls 5 --sleep 1.0 --output results.json
 ```
 
+Options:
+
+| Option | Description | Default |
+|--------|-------------|---------|
+| `--from LANG` | Source language code (e.g. `en`, `es`, `fr`) | required |
+| `--to LANG` | Target language code (e.g. `en`, `es`, `fr`) | required |
+| `--max-urls N` | Maximum number of word URLs to discover and scrape | no limit |
+| `--sleep SEC` | Seconds to sleep between word requests | `1.0` |
+| `--browser` | Browser for selenium: `chrome` or `firefox` | `firefox` |
+| `--headless` | Run browser headless | enabled |
+| `--headed` | Run browser with a visible UI | disabled |
+| `--output FILE` | Write results to this JSON file | print to stdout |
+
+Example output (`results.json`):
+
+```json
+{
+  "hello": {
+    "english_meaning": "greeting",
+    "examples": [
+      "I said hello to Debby but she totally ignored me. Le dije hola a Debby, pero me ignoró totalmente."
+    ]
+  }
+}
+```
+
 ## Project status
 
-This is an early-stage project. The core modules (`parse_sitemap.py`, `collect_data.py`, `glosbe-scraper.py`) are being implemented one commit at a time. See `prompt.md` for the implementation plan.
+This is an early-stage project. Core modules implemented so far:
+
+- `parse_sitemap.py` — sitemap index + `.gz` chunk discovery and URL filtering
+- `collect_data.py` — per-word scraping via selenium + beautifulsoup4 (selectors verified against real glosbe pages)
+- `glosbe_scraper.py` — coherent library class tying discovery + collection together
+- `cli.py` — CLI entry point (`glosbe-scraper` console script)
+
+See `prompt.md` for the implementation plan (steps 7–10 remaining).
 
 ## Rate limits & robots.txt
 
