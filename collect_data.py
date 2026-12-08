@@ -26,6 +26,8 @@ from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.common.exceptions import WebDriverException, TimeoutException
 
+from cloudflare import CloudflareBlockedError, raise_if_cloudflare_blocked
+
 logger = logging.getLogger(__name__)
 
 
@@ -47,17 +49,21 @@ class GlosbeCollector:
         ".translation__example",  # example sentence pairs (source + translation)
     ]
 
-    def __init__(self, browser="firefox", headless=True, page_load_timeout=30):
+    def __init__(self, browser="firefox", headless=True, page_load_timeout=30,
+                 wait_timeout=80.0):
         """Store browser preferences. The WebDriver is created lazily on first use.
 
         Args:
             browser (str): "chrome" or "firefox".
             headless (bool): run the browser headless.
             page_load_timeout (seconds): page load timeout.
+            wait_timeout (float): seconds to wait for page content (and allow
+                any transient Cloudflare JS check to resolve) before timing out.
         """
         self.browser = browser
         self.headless = headless
         self.page_load_timeout = page_load_timeout
+        self.wait_timeout = wait_timeout
         self._driver = None
 
     # ------------------------------------------------------------------ #
@@ -103,7 +109,8 @@ class GlosbeCollector:
     # ------------------------------------------------------------------ #
     # Public API
     # ------------------------------------------------------------------ #
-    def fetch_word_page(self, from_lang, to_lang, word, sleep_time=1.0):
+    def fetch_word_page(self, from_lang, to_lang, word, sleep_time=1.0,
+                        wait_timeout=None):
         """Scrape a single Glosbe word page using the shared browser.
 
         Args:
@@ -111,20 +118,24 @@ class GlosbeCollector:
             to_lang (str): target language code (e.g. "es").
             word (str): the word to look up.
             sleep_time (float): seconds to sleep after the request.
+            wait_timeout (float | None): seconds to wait for page content
+                before timing out. Defaults to ``self.wait_timeout``.
 
         Returns:
             dict: {{to_lang}_meaning: str, "examples": [{"from": str, "to": str}]}.
                   Missing data is represented by "" and [].
         """
+        effective_wait = self.wait_timeout if wait_timeout is None else wait_timeout
         url = f"https://glosbe.com/{from_lang}/{to_lang}/{word}"
         html = ""
         try:
             driver = self._get_driver()
             driver.get(url)
 
-            # Wait for the page to render meaning/example content.
+            # Wait for the page to render meaning/example content (and give
+            # transient Cloudflare JS checks time to auto-resolve).
             try:
-                WebDriverWait(driver, 10).until(
+                WebDriverWait(driver, effective_wait).until(
                     EC.presence_of_element_located(
                         (By.CSS_SELECTOR,
                          ".translation__definition, .translation__item__pharse, "
@@ -132,11 +143,16 @@ class GlosbeCollector:
                     )
                 )
             except TimeoutException:
+                # Only fail on Cloudflare if the challenge/block is still
+                # present after the wait timeout expires.
+                raise_if_cloudflare_blocked(url, html=driver.page_source)
                 # Page may legitimately have no translation; continue and
                 # return empty results rather than crashing.
                 logger.warning("Timeout waiting for content on %s", url)
 
             html = driver.page_source
+        except CloudflareBlockedError:
+            raise
         except WebDriverException as exc:
             logger.warning("Selenium failed for %s: %s", url, exc)
             html = ""

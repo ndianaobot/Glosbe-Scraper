@@ -9,6 +9,7 @@ import argparse
 import json
 import sys
 
+from cloudflare import CloudflareBlockedError
 from glosbe_scraper import GlosbeScraper
 
 
@@ -57,6 +58,13 @@ def build_parser():
         help="Seconds to sleep between word requests (default: 1.0).",
     )
     parser.add_argument(
+        "--wait-timeout",
+        type=float,
+        default=80.0,
+        help="Seconds to wait for page content (or transient Cloudflare checks "
+             "to clear) before timing out (default: 80.0).",
+    )
+    parser.add_argument(
         "--browser",
         choices=["chrome", "firefox"],
         default="firefox",
@@ -87,6 +95,9 @@ def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
 
+    if args.wait_timeout <= 0:
+        parser.error("--wait-timeout must be greater than 0")
+
     scraper = GlosbeScraper(
         from_lang=args.from_lang,
         to_lang=args.to_lang,
@@ -96,9 +107,16 @@ def main(argv=None):
         headless=args.headless,
         max_workers=args.max_workers,
         chunk_search_range=args.chunk_search_range,
+        wait_timeout=args.wait_timeout,
     )
 
-    data = scraper.run()
+    try:
+        data = scraper.run()
+    except CloudflareBlockedError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        scraper.close()
 
     output = json.dumps(data, ensure_ascii=False, indent=2)
 
