@@ -1,0 +1,51 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "glosbe-scraper"
+version = "0.1.0"
+description = "Glosbe word/translation scraper - library, CLI, and API stopgap until the Glosbe API is restored"
+readme = "README.md"
+requires-python = ">=3.8"
+authors = [
+    { name = "Ndiana Obot", email = "70336313+ndianaobot@users.noreply.github.com" },
+]
+license = { text = "MIT" }
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.8",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Topic :: Internet :: WWW/HTTP",
+    "Topic :: Text Processing :: Linguistic",
+]
+
+dependencies = [
+    "beautifulsoup4==4.12.3",
+    "lxml==5.2.2",
+    "requests==2.32.3",
+    "selenium==4.23.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==8.3.3",
+    "pytest-mock==3.14.0",
+]
+
+[project.scripts]
+# CLI entry point wired up in Step 6 (cli.py)
+glosbe-scraper = "cli:main"
+
+[tool.setuptools.py-modules]
+# glosbe-scraper.py is hyphenated and run directly as a script;
+# collect_data and parse_sitemap are importable modules.
+include = ["collect_data", "parse_sitemap"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+exclude = ["tests", "examples", ".*", "build", "dist", "*.egg-info"]
