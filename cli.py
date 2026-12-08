@@ -9,6 +9,7 @@ import argparse
 import json
 import sys
 
+from cloudflare import CloudflareBlockedError
 from glosbe_scraper import GlosbeScraper
 
 
@@ -98,7 +99,13 @@ def main(argv=None):
         chunk_search_range=args.chunk_search_range,
     )
 
-    data = scraper.run()
+    try:
+        data = scraper.run()
+    except CloudflareBlockedError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        scraper.close()
 
     output = json.dumps(data, ensure_ascii=False, indent=2)
 

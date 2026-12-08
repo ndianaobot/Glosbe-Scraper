@@ -16,10 +16,13 @@ import time
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from threading import Lock
+from typing import Optional
 
 import requests
 
 from urllib.parse import urlparse
+
+from cloudflare import CloudflareBlockedError, raise_if_cloudflare_blocked
 
 SITEMAP_INDEX_URL = "https://glosbe.com/sitemap.xml"
 ROBOTS_TXT_URL = "https://glosbe.com/robots.txt"
@@ -90,6 +93,41 @@ def _backoff_delay(attempt: int) -> float:
     return INITIAL_BACKOFF * (2 ** attempt)
 
 
+def _decode_content(content: bytes, url: str) -> str:
+    """Decompress gzipped bytes (if needed) and decode as UTF-8."""
+    # Detect gzip by magic bytes (0x1f 0x8b) rather than trusting the
+    # Content-Encoding header: requests already auto-decompresses gzip
+    # responses, so the header can say "gzip" while content is already plain
+    # XML, which would cause a double-decompression error.
+    if content[:2] == b"\x1f\x8b":
+        try:
+            content = gzip.decompress(content)
+        except (OSError, gzip.BadGzipFile) as exc:
+            raise SitemapError(
+                f"Failed to decompress gzipped sitemap {url!r}: {exc}"
+            ) from exc
+
+    try:
+        return content.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise SitemapError(
+            f"Failed to decode sitemap {url!r} as UTF-8: {exc}"
+        ) from exc
+
+
+def _preview_response_text(content) -> Optional[str]:
+    """Best-effort decode of raw response bytes for error/challenge inspection."""
+    if not isinstance(content, (bytes, bytearray)) or not content:
+        return None
+    raw = bytes(content)
+    if raw[:2] == b"\x1f\x8b":
+        try:
+            raw = gzip.decompress(raw)
+        except (OSError, gzip.BadGzipFile):
+            return None
+    return raw.decode("utf-8", errors="replace")
+
+
 def retrieve_sitemap(url):
     """Download a sitemap URL and return the decompressed XML text.
 
@@ -99,7 +137,8 @@ def retrieve_sitemap(url):
 
     Implements retry logic with exponential backoff for transient HTTP errors
     (429, 502, 503, 504) and enforces a minimum interval between requests to
-    the same host.
+    the same host. Raises :class:`CloudflareBlockedError` immediately if a
+    Cloudflare challenge or block response is detected.
 
     Args:
         url (str): The sitemap URL to download.
@@ -108,6 +147,7 @@ def retrieve_sitemap(url):
         str: The decompressed XML document as text.
 
     Raises:
+        CloudflareBlockedError: If Cloudflare challenges or blocks the request.
         SitemapError: If the request fails after retries, times out, returns
             a non-retryable error status, or the payload cannot be
             decompressed/decoded.
@@ -126,20 +166,42 @@ def retrieve_sitemap(url):
             logger.info("Response %d for %s (%d bytes)",
                         response.status_code, url, len(response.content))
 
+            resp_headers = getattr(response, "headers", None)
+            resp_status = response.status_code
+
+            # Fail loudly on Cloudflare challenges/blocks before retrying.
+            preview = None
+            if isinstance(resp_status, int) and resp_status in (403, 503):
+                preview = _preview_response_text(response.content)
+            raise_if_cloudflare_blocked(
+                url,
+                html=preview,
+                status_code=resp_status,
+                headers=resp_headers,
+            )
+
             # Retry on transient errors.
-            if response.status_code in RETRYABLE_STATUS_CODES:
-                if _should_retry(response.status_code, attempt):
+            if resp_status in RETRYABLE_STATUS_CODES:
+                if _should_retry(resp_status, attempt):
                     delay = _backoff_delay(attempt)
                     logger.warning(
                         "Got %s for %s, retrying in %.1fs",
-                        response.status_code, url, delay,
+                        resp_status, url, delay,
                     )
                     time.sleep(delay)
                     continue
                 raise SitemapError(
-                    f"Got {response.status_code} for {url} after "
+                    f"Got {resp_status} for {url} after "
                     f"{MAX_RETRIES} retries"
                 )
+
+            if isinstance(resp_status, int) and 400 <= resp_status < 500:
+                try:
+                    response.raise_for_status()
+                except requests.RequestException as exc:
+                    raise SitemapError(
+                        f"Failed to download sitemap {url!r}: {exc}"
+                    ) from exc
 
             response.raise_for_status()
         except requests.RequestException as exc:
@@ -160,28 +222,14 @@ def retrieve_sitemap(url):
     if last_exc is not None:
         raise SitemapError(f"Failed to download sitemap {url!r}: {last_exc}") from last_exc
 
-    content = response.content
-
-    # Detect gzip by magic bytes (0x1f 0x8b) rather than trusting the
-    # Content-Encoding header: requests already auto-decompresses gzip
-    # responses, so the header can say "gzip" while content is already plain
-    # XML, which would cause a double-decompression error.
-    is_gzipped = content[:2] == b"\x1f\x8b"
-
-    if is_gzipped:
-        try:
-            content = gzip.decompress(content)
-        except (OSError, gzip.BadGzipFile) as exc:
-            raise SitemapError(
-                f"Failed to decompress gzipped sitemap {url!r}: {exc}"
-            ) from exc
-
-    try:
-        return content.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise SitemapError(
-            f"Failed to decode sitemap {url!r} as UTF-8: {exc}"
-        ) from exc
+    text = _decode_content(response.content, url)
+    raise_if_cloudflare_blocked(
+        url,
+        html=text,
+        status_code=getattr(response, "status_code", None),
+        headers=getattr(response, "headers", None),
+    )
+    return text
 
 
 def check_robots_txt() -> bool:
@@ -287,13 +335,14 @@ def retrieve_relevant_urls(url, from_lang, to_lang, max_urls,
 
     try:
         index_xml = retrieve_sitemap(url)
+        all_chunk_urls = [
+            loc for loc in _loc_urls(index_xml) if loc.lower().endswith(".xml.gz")
+        ]
+    except CloudflareBlockedError:
+        raise
     except SitemapError as exc:
         print(f"Warning: could not retrieve sitemap index {url!r}: {exc}")
         return collected
-
-    all_chunk_urls = [
-        loc for loc in _loc_urls(index_xml) if loc.lower().endswith(".xml.gz")
-    ]
 
     # Filter chunks by search range if specified.
     chunk_urls = all_chunk_urls
@@ -321,13 +370,15 @@ def retrieve_relevant_urls(url, from_lang, to_lang, max_urls,
         """Download one chunk and return matching URLs."""
         try:
             chunk_xml = retrieve_sitemap(chunk_url)
+            matches = [
+                loc for loc in _loc_urls(chunk_xml)
+                if pattern.match(loc)
+            ]
+        except CloudflareBlockedError:
+            raise
         except SitemapError as exc:
             print(f"Warning: skipping chunk {chunk_url!r}: {exc}")
             return []
-        matches = [
-            loc for loc in _loc_urls(chunk_xml)
-            if pattern.match(loc)
-        ]
         return matches
 
     executor = ThreadPoolExecutor(max_workers=max_workers)
@@ -356,6 +407,10 @@ def retrieve_relevant_urls(url, from_lang, to_lang, max_urls,
 
             try:
                 matches = fut.result()
+            except CloudflareBlockedError:
+                for pending_fut in list(pending.keys()):
+                    pending_fut.cancel()
+                raise
             except Exception as exc:  # pragma: no cover - defensive
                 print(f"Warning: chunk {chunk_url!r} errored: {exc}")
                 matches = []

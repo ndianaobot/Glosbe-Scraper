@@ -93,15 +93,17 @@ class GlosbeScraper:
         target = self.urls if urls is None else urls
         words = [self._word_from_url(u) for u in target]
 
-        collected = self._collector.collect_words(
-            words=words,
-            from_lang=self.from_lang,
-            to_lang=self.to_lang,
-            sleep_time=self.sleep_time,
-        )
+        try:
+            collected = self._collector.collect_words(
+                words=words,
+                from_lang=self.from_lang,
+                to_lang=self.to_lang,
+                sleep_time=self.sleep_time,
+            )
+        finally:
+            self._collector.close()
 
         self.data = collected
-        self._collector.close()
         return self.data
 
     def run(self):

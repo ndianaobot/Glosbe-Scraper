@@ -26,6 +26,8 @@ from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.common.exceptions import WebDriverException, TimeoutException
 
+from cloudflare import CloudflareBlockedError, raise_if_cloudflare_blocked
+
 logger = logging.getLogger(__name__)
 
 
@@ -122,6 +124,9 @@ class GlosbeCollector:
             driver = self._get_driver()
             driver.get(url)
 
+            # Fail fast if Cloudflare already served a challenge/block page.
+            raise_if_cloudflare_blocked(url, html=driver.page_source)
+
             # Wait for the page to render meaning/example content.
             try:
                 WebDriverWait(driver, 10).until(
@@ -132,11 +137,16 @@ class GlosbeCollector:
                     )
                 )
             except TimeoutException:
+                # Re-check after timeout in case the challenge rendered via JS.
+                raise_if_cloudflare_blocked(url, html=driver.page_source)
                 # Page may legitimately have no translation; continue and
                 # return empty results rather than crashing.
                 logger.warning("Timeout waiting for content on %s", url)
 
             html = driver.page_source
+            raise_if_cloudflare_blocked(url, html=html)
+        except CloudflareBlockedError:
+            raise
         except WebDriverException as exc:
             logger.warning("Selenium failed for %s: %s", url, exc)
             html = ""
