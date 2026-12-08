@@ -1,1 +1,0 @@
-#Produce a conherent class which can be called for scraping glosbe as a library
