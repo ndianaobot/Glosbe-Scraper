@@ -26,17 +26,16 @@ from selenium.common.exceptions import WebDriverException, TimeoutException
 class GlosbeCollector:
     """Static-methods collector for Glosbe word meanings and examples."""
 
-    # Selectors used to locate meaning and example content on a Glosbe word
-    # page. Glosbe's markup may change; update these if scraping breaks.
+    # Selectors verified against a real glosbe word page
+    # (https://glosbe.com/en/es/hello) via selenium + Firefox headless.
+    # Glosbe's markup may change; update these if scraping breaks.
     MEANING_SELECTORS = [
-        ".text .text",          # common meaning container
-        ".meaning .text",
-        "div.translation .text",
+        ".translation__definition",   # definition text (e.g. "greeting")
+        ".translation__item__pharse", # the translation word itself (e.g. "hola")
+        ".phrase__translation__summary",  # part-of-speech + gloss summary
     ]
     EXAMPLE_SELECTORS = [
-        ".example .text",
-        ".examples .example .text",
-        "div.example",
+        ".translation__example",  # example sentence pairs (source + translation)
     ]
 
     def __init__(self, browser="chrome", headless=True, page_load_timeout=30):
@@ -181,7 +180,7 @@ class GlosbeCollector:
         examples = []
         for selector in GlosbeCollector.EXAMPLE_SELECTORS:
             nodes = soup.select(selector)
-            if nodes:
+            if nodes:   
                 examples = [
                     n.get_text(" ", strip=True)
                     for n in nodes
