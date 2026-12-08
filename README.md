@@ -42,6 +42,7 @@ Options:
 | `--to LANG` | Target language code (e.g. `en`, `es`, `fr`) | required |
 | `--max-urls N` | Maximum number of word URLs to discover and scrape | no limit |
 | `--max-workers N` | Concurrent sitemap chunk downloads during discovery | `8` |
+| `--chunk-search-range START:END` | Only search sitemap chunks in index range `[START:END)` | all chunks |
 | `--sleep SEC` | Seconds to sleep between word requests | `1.0` |
 | `--browser` | Browser for selenium: `chrome` or `firefox` | `firefox` |
 | `--headless` | Run browser headless | enabled |
@@ -66,6 +67,14 @@ Example output (`results.json`):
     ]
   }
 }
+```
+
+### Discovery range examples
+
+Search only chunks 2100–2200 (useful for resuming or testing a slice):
+
+```bash
+py cli.py --from en --to my --chunk-search-range 2100:2200 --max-urls 5 --output results.json
 ```
 
 ## Project status

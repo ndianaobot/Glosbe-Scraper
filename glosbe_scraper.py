@@ -24,11 +24,13 @@ class GlosbeScraper:
         headless (bool): run the browser headless.
         max_workers (int): concurrent sitemap chunk downloads during
             discovery. Defaults to 8.
+        chunk_search_range (tuple[int, int] | None): optional
+            (start, end) chunk index range to search during discovery.
     """
 
     def __init__(self, from_lang, to_lang, max_urls=None, sleep_time=1.0,
                  browser="firefox", headless=True,
-                 max_workers=8):
+                 max_workers=8, chunk_search_range=None):
         self.from_lang = from_lang
         self.to_lang = to_lang
         self.max_urls = max_urls
@@ -36,6 +38,7 @@ class GlosbeScraper:
         self.browser = browser
         self.headless = headless
         self.max_workers = max_workers
+        self.chunk_search_range = chunk_search_range
 
         self.urls = []
         self.data = {}
@@ -66,6 +69,7 @@ class GlosbeScraper:
             to_lang=self.to_lang,
             max_urls=max_urls,
             max_workers=self.max_workers,
+            chunk_search_range=self.chunk_search_range,
         )
         return self.urls
 

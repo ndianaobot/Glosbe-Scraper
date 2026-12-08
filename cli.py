@@ -43,6 +43,14 @@ def build_parser():
              "(default: 8). Lower if rate-limited; raise to speed up.",
     )
     parser.add_argument(
+        "--chunk-search-range",
+        type=_parse_range,
+        default=None,
+        help="Only search sitemap chunks whose embedded index falls within "
+             "[start:end). Format: START:END (e.g. 2100:2200). "
+             "If omitted, all chunks are searched.",
+    )
+    parser.add_argument(
         "--sleep",
         type=float,
         default=1.0,
@@ -87,6 +95,7 @@ def main(argv=None):
         browser=args.browser,
         headless=args.headless,
         max_workers=args.max_workers,
+        chunk_search_range=args.chunk_search_range,
     )
 
     data = scraper.run()
@@ -102,6 +111,38 @@ def main(argv=None):
         print(output)
 
     return 0
+
+
+def _parse_range(range_str):
+    """Parse a ``START:END`` string into a (start, end) tuple of ints.
+
+    Returns None if range_str is None or empty.
+    Raises argparse.ArgumentTypeError on bad input.
+    """
+    if not range_str:
+        return None
+    parts = range_str.split(":")
+    if len(parts) != 2:
+        raise argparse.ArgumentTypeError(
+            f"Invalid chunk-search-range '{range_str}': expected START:END"
+        )
+    try:
+        start = int(parts[0])
+        end = int(parts[1])
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"Invalid chunk-search-range '{range_str}': START and END "
+            "must be integers"
+        )
+    if start < 0 or end < 0:
+        raise argparse.ArgumentTypeError(
+            f"Invalid chunk-search-range '{range_str}': values must be >= 0"
+        )
+    if start >= end:
+        raise argparse.ArgumentTypeError(
+            f"Invalid chunk-search-range '{range_str}': start must be < end"
+        )
+    return (start, end)
 
 
 if __name__ == "__main__":

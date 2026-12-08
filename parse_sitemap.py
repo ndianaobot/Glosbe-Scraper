@@ -92,7 +92,8 @@ def _loc_urls(xml_text):
 
 
 def retrieve_relevant_urls(url, from_lang, to_lang, max_urls,
-                           max_workers=MAX_CHUNK_WORKERS):
+                           max_workers=MAX_CHUNK_WORKERS,
+                           chunk_search_range=None):
     """Parse the sitemap index and return language-pair URLs.
 
     Downloads ``sitemap.xml``, collects the ``.xml.gz`` chunk URLs it
@@ -112,6 +113,12 @@ def retrieve_relevant_urls(url, from_lang, to_lang, max_urls,
         max_workers (int): Number of chunks to download concurrently.
             Defaults to :data:`MAX_CHUNK_WORKERS` (8). Lower this if you're
             getting rate-limited by glosbe; raise it to speed discovery up.
+        chunk_search_range (tuple[int, int] | None): Optional
+            ``(start, end)`` chunk index range to search. Only chunks whose
+            embedded index (e.g. ``body_2160`` in
+            ``sitemap-glosbe.com-body_2160.xml.gz``) falls within
+            ``[start, end)`` will be downloaded. If ``None``, all chunks are
+            searched. Useful for resuming or testing on a small slice.
 
     Returns:
         list[str]: Up to ``max_urls`` matching URL strings.
@@ -135,10 +142,29 @@ def retrieve_relevant_urls(url, from_lang, to_lang, max_urls,
         print(f"Warning: could not retrieve sitemap index {url!r}: {exc}")
         return collected
 
-    chunk_urls = [
+    all_chunk_urls = [
         loc for loc in _loc_urls(index_xml) if loc.lower().endswith(".xml.gz")
     ]
-    print(f"Found {len(chunk_urls)} sitemap chunks; scanning for "
+
+    # Filter chunks by search range if specified.
+    chunk_urls = all_chunk_urls
+    if chunk_search_range is not None:
+        start, end = chunk_search_range
+
+        def _chunk_index(chunk_url):
+            """Extract the numeric index from a chunk URL."""
+            name = chunk_url.rsplit("/", 1)[-1]
+            digits = "".join(c for c in name if c.isdigit())
+            return int(digits) if digits else -1
+
+        chunk_urls = [
+            u for u in all_chunk_urls
+            if start <= _chunk_index(u) < end
+        ]
+        print(f"Filtered to {len(chunk_urls)} chunks in range "
+              f"[{start}, {end}) of {len(all_chunk_urls)} total.")
+
+    print(f"Scanning {len(chunk_urls)} chunks for "
           f"{from_lang}->{to_lang} URLs (max {max_urls}, "
           f"{max_workers} concurrent downloads)...")
 
