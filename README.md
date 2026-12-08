@@ -23,7 +23,7 @@ pip install .
 ```python
 from glosbe_scraper import GlosbeScraper
 
-scraper = GlosbeScraper(from_lang="en", to_lang="es", max_urls=10, sleep_time=1.0)
+scraper = GlosbeScraper(from_lang="en", to_lang="es", max_urls=10, sleep_time=1.0, wait_timeout=80.0)
 data = scraper.run()
 print(data)
 ```
@@ -44,6 +44,7 @@ Options:
 | `--max-workers N` | Concurrent sitemap chunk downloads during discovery | `8` |
 | `--chunk-search-range START:END` | Only search sitemap chunks in index range `[START:END)` | all chunks |
 | `--sleep SEC` | Seconds to sleep between word requests | `1.0` |
+| `--wait-timeout SEC` | Seconds to wait for page content (or transient Cloudflare checks to clear) before timing out | `80.0` |
 | `--browser` | Browser for selenium: `chrome` or `firefox` | `firefox` |
 | `--headless` | Run browser headless | enabled |
 | `--headed` | Run browser with a visible UI | disabled |
@@ -83,6 +84,7 @@ This is an early-stage project. Core modules implemented so far:
 
 - `parse_sitemap.py` — sitemap index + `.gz` chunk discovery and URL filtering
 - `collect_data.py` — per-word scraping via selenium + beautifulsoup4 (selectors verified against real glosbe pages)
+- `cloudflare.py` — Cloudflare challenge/block detection (`CloudflareBlockedError`)
 - `glosbe_scraper.py` — coherent library class tying discovery + collection together
 - `cli.py` — CLI entry point (`glosbe-scraper` console script)
 
@@ -95,7 +97,10 @@ Be respectful of glosbe's servers. The scraper uses the following safeguards:
 - **robots.txt**: Fetches and checks `https://glosbe.com/robots.txt` at startup; logs a warning if scraping is disallowed
 - **Concurrent discovery**: Sitemap chunks are downloaded in parallel (default 8 workers) but each request is rate-limited
 - **Configurable sleep**: `--sleep` controls delay between word scrapes (default 1.0s)
+- **Cloudflare block detection**:
+  - Sitemap requests (`requests`) fail fast with `CloudflareBlockedError` on Cloudflare `403`/challenge responses instead of retrying or returning empty results.
+  - Word-page scraping (Selenium) waits up to `--wait-timeout` seconds (default `80.0`) so transient JS checks (especially in `--headed` mode) can clear; if the timeout expires while still on a Cloudflare challenge or block page, it raises `CloudflareBlockedError`, closes the browser, and exits with status `1` instead of writing empty entries.
 
-> **Note:** Cloudflare may block automated requests to glosbe.com (including from VPNs). If the scraper hangs during discovery or scraping, try a smaller `--max-urls`, lower `--max-workers`, or wait and retry later.
+> **Note:** Cloudflare may block automated requests to glosbe.com (including from VPNs). If you hit Cloudflare blocks, try `--headed`, adjust `--wait-timeout`, use a smaller `--max-urls`, lower `--max-workers`, or wait and retry later.
 
 `examples/` and `*.json` are gitignored — do not commit downloaded sitemaps or scraped output.
