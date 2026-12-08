@@ -60,9 +60,9 @@ def build_parser():
     parser.add_argument(
         "--wait-timeout",
         type=float,
-        default=10.0,
+        default=80.0,
         help="Seconds to wait for page content (or transient Cloudflare checks "
-             "to clear) before timing out (default: 10.0).",
+             "to clear) before timing out (default: 80.0).",
     )
     parser.add_argument(
         "--browser",

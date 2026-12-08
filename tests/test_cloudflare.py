@@ -258,3 +258,9 @@ class TestScraperAndCliCloudflareHandling:
         with pytest.raises(SystemExit) as exc_info:
             cli.main(["--from", "en", "--to", "es", "--wait-timeout", "0"])
         assert exc_info.value.code == 2
+
+    def test_default_wait_timeout_is_80(self):
+        assert cd.GlosbeCollector().wait_timeout == 80.0
+        assert gs.GlosbeScraper("en", "es").wait_timeout == 80.0
+        args = cli.build_parser().parse_args(["--from", "en", "--to", "es"])
+        assert args.wait_timeout == 80.0

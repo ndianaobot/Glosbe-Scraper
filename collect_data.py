@@ -50,7 +50,7 @@ class GlosbeCollector:
     ]
 
     def __init__(self, browser="firefox", headless=True, page_load_timeout=30,
-                 wait_timeout=10.0):
+                 wait_timeout=80.0):
         """Store browser preferences. The WebDriver is created lazily on first use.
 
         Args:
