@@ -4,7 +4,7 @@ Ties together sitemap URL discovery (parse_sitemap) and per-word data
 collection (collect_data) into a single callable class:
 
     scraper = GlosbeScraper(from_lang="en", to_lang="es", max_urls=10)
-    data = scraper.run()   # {word: {"english_meaning": ..., "examples": [...]}}
+    data = scraper.run()   # {word: {"es_meaning": ..., "examples": [...]}}
 """
 
 from parse_sitemap import retrieve_relevant_urls
@@ -88,7 +88,7 @@ class GlosbeScraper:
             urls (list[str] | None): URLs to scrape. Defaults to self.urls.
 
         Returns:
-            dict: {word: {"english_meaning": ..., "examples": [...]}}.
+            dict: {word: {"es_meaning": ..., "examples": [...]}}.
         """
         target = self.urls if urls is None else urls
         words = [self._word_from_url(u) for u in target]
@@ -108,7 +108,7 @@ class GlosbeScraper:
         """Run the full pipeline: discover URLs, then scrape data.
 
         Returns:
-            dict: {word: {"english_meaning": ..., "examples": [...]}}.
+            dict: {word: {"es_meaning": ..., "examples": [...]}}.
         """
         self.discover_urls()
         self.scrape_urls()
@@ -135,5 +135,6 @@ if __name__ == "__main__":
     data = scraper.run()
     print(scraper)
     for word, info in list(data.items())[:5]:
-        print(f"  {word!r}: meaning={info['english_meaning']!r} "
+        meaning_key = f"{to_lang}_meaning"
+        print(f"  {word!r}: meaning={info.get(meaning_key, '')!r} "
               f"examples={info['examples']}")

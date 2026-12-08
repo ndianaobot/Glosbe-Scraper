@@ -5,7 +5,7 @@ Provides a collector class that visits Glosbe word pages
 sentences using selenium + beautifulsoup4. Results are stored in a dict keyed
 by word:
 
-    {word: {"english_meaning": str, "examples": [{"from": str, "to": str}]}}
+    {word: {"es_meaning": str, "examples": [{"from": str, "to": str}]}}
 
 A single browser instance is reused across all words (much faster than
 launching/quitting Firefox per word, and less likely to trigger Cloudflare).
@@ -113,7 +113,7 @@ class GlosbeCollector:
             sleep_time (float): seconds to sleep after the request.
 
         Returns:
-            dict: {"english_meaning": str, "examples": [{"from": str, "to": str}]}.
+            dict: {{to_lang}_meaning: str, "examples": [{"from": str, "to": str}]}.
                   Missing data is represented by "" and [].
         """
         url = f"https://glosbe.com/{from_lang}/{to_lang}/{word}"
@@ -141,7 +141,7 @@ class GlosbeCollector:
             logger.warning("Selenium failed for %s: %s", url, exc)
             html = ""
 
-        result = self._parse_html(html)
+        result = self._parse_html(html, target_lang=to_lang)
         sleep(sleep_time)
         return result
 
@@ -157,7 +157,7 @@ class GlosbeCollector:
             sleep_time (float): seconds to sleep between requests.
 
         Returns:
-            dict: {word: {"english_meaning": str, "examples": [{"from": str, "to": str}]}}.
+            dict: {word: {"es_meaning": str, "examples": [{"from": str, "to": str}]}}.
         """
         data = {}
         total = len(words)
@@ -176,10 +176,20 @@ class GlosbeCollector:
     # Parsing
     # ------------------------------------------------------------------ #
     @staticmethod
-    def _parse_html(html):
-        """Parse HTML into {"english_meaning": str, "examples": [{"from": str, "to": str}, ...]}."""
+    def _parse_html(html, target_lang="english"):
+        """Parse HTML into {target_lang}_meaning and examples.
+
+        Args:
+            html (str): Raw page HTML.
+            target_lang (str): Target language code, used for the meaning key
+                (e.g. "es" -> "es_meaning"). Defaults to "english".
+
+        Returns:
+            dict: {{target_lang}_meaning: str, "examples": [{"from": str, "to": str}, ...]}.
+                  Missing data is represented by "" and [].
+        """
         if not html:
-            return {"english_meaning": "", "examples": []}
+            return {f"{target_lang}_meaning": "", "examples": []}
 
         soup = BeautifulSoup(html, "lxml")
 
@@ -187,6 +197,7 @@ class GlosbeCollector:
         for tag in soup(["script", "style", "noscript"]):
             tag.decompose()
 
+        meaning_key = f"{target_lang}_meaning"
         meaning = ""
         for selector in GlosbeCollector.MEANING_SELECTORS:
             node = soup.select_one(selector)
@@ -216,4 +227,4 @@ class GlosbeCollector:
                 if examples:
                     break
 
-        return {"english_meaning": meaning, "examples": examples}
+        return {meaning_key: meaning, "examples": examples}

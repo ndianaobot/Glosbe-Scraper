@@ -49,12 +49,12 @@ Options:
 | `--headed` | Run browser with a visible UI | disabled |
 | `--output FILE` | Write results to this JSON file | print to stdout |
 
-Example output (`results.json`):
+Example output (`results.json` for `--from en --to es`):
 
 ```json
 {
   "hello": {
-    "english_meaning": "greeting",
+    "es_meaning": "greeting",
     "examples": [
       {
         "from": "I said hello to Debby but she totally ignored me.",
