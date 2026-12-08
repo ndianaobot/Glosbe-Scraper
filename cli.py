@@ -36,6 +36,13 @@ def build_parser():
         help="Maximum number of word URLs to discover and scrape.",
     )
     parser.add_argument(
+        "--max-workers",
+        type=int,
+        default=8,
+        help="Concurrent sitemap chunk downloads during discovery "
+             "(default: 8). Lower if rate-limited; raise to speed up.",
+    )
+    parser.add_argument(
         "--sleep",
         type=float,
         default=1.0,
@@ -79,6 +86,7 @@ def main(argv=None):
         sleep_time=args.sleep,
         browser=args.browser,
         headless=args.headless,
+        max_workers=args.max_workers,
     )
 
     data = scraper.run()

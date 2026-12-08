@@ -9,6 +9,8 @@ and to extract language-pair URLs from those sitemaps.
 import gzip
 import re
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from threading import Lock
 
 import requests
 
@@ -22,6 +24,7 @@ _NS = {"s": _SITEMAP_NS}
 USER_AGENT = "glosbe-scraper/0.1.0 (temporary stopgap until the Glosbe API is restored)"
 
 REQUEST_TIMEOUT = 30  # seconds
+MAX_CHUNK_WORKERS = 8  # concurrent chunk downloads
 
 
 class SitemapError(Exception):
@@ -88,22 +91,27 @@ def _loc_urls(xml_text):
             yield text
 
 
-def retrieve_relevant_urls(url, from_lang, to_lang, max_urls):
+def retrieve_relevant_urls(url, from_lang, to_lang, max_urls,
+                           max_workers=MAX_CHUNK_WORKERS):
     """Parse the sitemap index and return language-pair URLs.
 
     Downloads ``sitemap.xml``, collects the ``.xml.gz`` chunk URLs it
-    references, downloads each chunk in turn, and extracts ``<loc>`` URLs
-    matching ``glosbe.com/{from_lang}/{to_lang}/.*``. Results are deduplicated
-    and the search stops once ``max_urls`` URLs have been collected.
+    references, downloads chunks concurrently (up to ``max_workers`` at a
+    time), and extracts ``<loc>`` URLs matching
+    ``glosbe.com/{from_lang}/{to_lang}/.*``. Results are deduplicated and the
+    search stops once ``max_urls`` URLs have been collected.
 
-    A single bad chunk is skipped (logged to stderr) rather than aborting the
-    whole run.
+    A single bad chunk is skipped (logged to stderr) rather than aborting
+    the whole run.
 
     Args:
         url (str): The sitemap index URL (e.g. https://glosbe.com/sitemap.xml).
         from_lang (str): Source language code (e.g. ``"en"``).
         to_lang (str): Target language code (e.g. ``"es"``).
         max_urls (int): Maximum number of URLs to return.
+        max_workers (int): Number of chunks to download concurrently.
+            Defaults to :data:`MAX_CHUNK_WORKERS` (8). Lower this if you're
+            getting rate-limited by glosbe; raise it to speed discovery up.
 
     Returns:
         list[str]: Up to ``max_urls`` matching URL strings.
@@ -119,6 +127,7 @@ def retrieve_relevant_urls(url, from_lang, to_lang, max_urls):
 
     collected = []
     seen = set()
+    lock = Lock()
 
     try:
         index_xml = retrieve_sitemap(url)
@@ -129,20 +138,46 @@ def retrieve_relevant_urls(url, from_lang, to_lang, max_urls):
     chunk_urls = [
         loc for loc in _loc_urls(index_xml) if loc.lower().endswith(".xml.gz")
     ]
+    print(f"Found {len(chunk_urls)} sitemap chunks; scanning for "
+          f"{from_lang}->{to_lang} URLs (max {max_urls}, "
+          f"{max_workers} concurrent downloads)...")
 
-    for chunk_url in chunk_urls:
-        if len(collected) >= max_urls:
-            break
+    def _scan_chunk(chunk_url):
+        """Download one chunk and return matching URLs."""
         try:
             chunk_xml = retrieve_sitemap(chunk_url)
         except SitemapError as exc:
             print(f"Warning: skipping chunk {chunk_url!r}: {exc}")
-            continue
-        for loc_url in _loc_urls(chunk_xml):
-            if pattern.match(loc_url) and loc_url not in seen:
-                seen.add(loc_url)
-                collected.append(loc_url)
-                if len(collected) >= max_urls:
-                    break
+            return []
+        matches = [
+            loc for loc in _loc_urls(chunk_xml)
+            if pattern.match(loc)
+        ]
+        return matches
 
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        future_to_url = {
+            executor.submit(_scan_chunk, chunk_url): chunk_url
+            for chunk_url in chunk_urls
+        }
+        for fut in as_completed(future_to_url):
+            if len(collected) >= max_urls:
+                break
+            chunk_url = future_to_url[fut]
+            try:
+                matches = fut.result()
+            except Exception as exc:  # pragma: no cover - defensive
+                print(f"Warning: chunk {chunk_url!r} errored: {exc}")
+                matches = []
+            with lock:
+                for m in matches:
+                    if m not in seen:
+                        seen.add(m)
+                        collected.append(m)
+                        if len(collected) >= max_urls:
+                            break
+            print(f"  ...{len(collected)} URLs found "
+                  f"(chunk {chunk_url.split('/')[-1]})")
+
+    print(f"Discovery complete: {len(collected)} URLs found.")
     return collected

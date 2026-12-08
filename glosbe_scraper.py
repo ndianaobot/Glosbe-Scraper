@@ -22,16 +22,20 @@ class GlosbeScraper:
         sleep_time (float): seconds to sleep between word requests.
         browser (str): "chrome" or "firefox" for selenium.
         headless (bool): run the browser headless.
+        max_workers (int): concurrent sitemap chunk downloads during
+            discovery. Defaults to 8.
     """
 
     def __init__(self, from_lang, to_lang, max_urls=None, sleep_time=1.0,
-                 browser="firefox", headless=True):
+                 browser="firefox", headless=True,
+                 max_workers=8):
         self.from_lang = from_lang
         self.to_lang = to_lang
         self.max_urls = max_urls
         self.sleep_time = sleep_time
         self.browser = browser
         self.headless = headless
+        self.max_workers = max_workers
 
         self.urls = []
         self.data = {}
@@ -61,6 +65,7 @@ class GlosbeScraper:
             from_lang=self.from_lang,
             to_lang=self.to_lang,
             max_urls=max_urls,
+            max_workers=self.max_workers,
         )
         return self.urls
 

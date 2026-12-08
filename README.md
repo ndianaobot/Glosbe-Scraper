@@ -41,6 +41,7 @@ Options:
 | `--from LANG` | Source language code (e.g. `en`, `es`, `fr`) | required |
 | `--to LANG` | Target language code (e.g. `en`, `es`, `fr`) | required |
 | `--max-urls N` | Maximum number of word URLs to discover and scrape | no limit |
+| `--max-workers N` | Concurrent sitemap chunk downloads during discovery | `8` |
 | `--sleep SEC` | Seconds to sleep between word requests | `1.0` |
 | `--browser` | Browser for selenium: `chrome` or `firefox` | `firefox` |
 | `--headless` | Run browser headless | enabled |
