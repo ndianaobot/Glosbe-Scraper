@@ -24,6 +24,10 @@ classifiers = [
     "Topic :: Text Processing :: Linguistic",
 ]
 
+[project.urls]
+repository = "https://github.com/Mkpong/glosbe-scraper"
+issues = "https://github.com/Mkpong/glosbe-scraper/issues"
+
 dependencies = [
     "beautifulsoup4==4.12.3",
     "lxml==5.2.2",

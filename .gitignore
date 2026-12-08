@@ -2,3 +2,16 @@ examples
 prompt.md
 venv
 *.json
+
+# Python build artifacts
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+*.egg
+dist/
+build/
+.pytest_cache/
+.coverage
+htmlcov/
+.env

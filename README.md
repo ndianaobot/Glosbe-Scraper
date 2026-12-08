@@ -90,4 +90,12 @@ See `prompt.md` for the implementation plan (steps 7–10 remaining).
 
 ## Rate limits & robots.txt
 
-Be respectful of glosbe's servers. The scraper uses configurable sleeps between requests and honors glosbe's `robots.txt`. `examples/` is gitignored — do not commit downloaded sitemaps or scraped output.
+Be respectful of glosbe's servers. The scraper uses the following safeguards:
+
+- **Rate limiting**: Minimum 1-second delay between requests to the same host
+- **Retries**: Exponential backoff (1s, 2s, 4s) on transient errors (429, 502, 503, 504), up to 3 retries
+- **robots.txt**: Fetches and checks `https://glosbe.com/robots.txt` at startup; logs a warning if scraping is disallowed
+- **Concurrent discovery**: Sitemap chunks are downloaded in parallel (default 8 workers) but each request is rate-limited
+- **Configurable sleep**: `--sleep` controls delay between word scrapes (default 1.0s)
+
+`examples/` and `*.json` are gitignored — do not commit downloaded sitemaps or scraped output.
