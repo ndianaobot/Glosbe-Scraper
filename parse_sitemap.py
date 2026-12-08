@@ -2,14 +2,21 @@
 
 Glosbe publishes its sitemap as a sitemap index (sitemap.xml) that references
 many distinct gzipped sitemap chunks (.xml.gz). This module provides helpers to
-download a sitemap URL (plain XML or gzipped) and return the decompressed XML.
+download a sitemap URL (plain XML or gzipped) and return the decompressed XML,
+and to extract language-pair URLs from those sitemaps.
 """
 
 import gzip
+import re
+import xml.etree.ElementTree as ET
 
 import requests
 
 SITEMAP_INDEX_URL = "https://glosbe.com/sitemap.xml"
+
+# Sitemap namespace used by glosbe (http://www.sitemaps.org/schemas/sitemap/0.9).
+_SITEMAP_NS = "http://www.sitemaps.org/schemas/sitemap/0.9"
+_NS = {"s": _SITEMAP_NS}
 
 # Polite User-Agent identifying the tool, as expected by glosbe's robots.txt.
 USER_AGENT = "glosbe-scraper/0.1.0 (temporary stopgap until the Glosbe API is restored)"
@@ -24,8 +31,9 @@ class SitemapError(Exception):
 def retrieve_sitemap(url):
     """Download a sitemap URL and return the decompressed XML text.
 
-    Handles both plain XML responses and gzipped responses (detected via the
-    ``Content-Encoding: gzip`` header or a ``.gz`` URL suffix).
+    Handles both plain XML responses and gzipped responses (detected via
+    gzip magic bytes 0x1f 0x8b rather than the Content-Encoding header, since
+    requests already auto-decompresses Content-Encoding: gzip responses).
 
     Args:
         url (str): The sitemap URL to download.
@@ -68,11 +76,73 @@ def retrieve_sitemap(url):
         ) from exc
 
 
-# retrieve_relevant_urls is implemented in Step 3.
-def retrieve_relevant_urls(url, from_lang, to_lang, max_urls):
-    """Stub — implemented in Step 3.
+def _loc_urls(xml_text):
+    """Yield the <loc> URL strings from a sitemap XML document."""
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError as exc:
+        raise SitemapError(f"Failed to parse sitemap XML: {exc}") from exc
+    for loc in root.findall(".//s:loc", _NS):
+        text = (loc.text or "").strip()
+        if text:
+            yield text
 
-    Parse ``sitemap.xml``, download matching ``.gz`` chunks, and extract URLs
-    of the form ``glosbe.com/{from}/{to}/.*`` capped at ``max_urls``.
+
+def retrieve_relevant_urls(url, from_lang, to_lang, max_urls):
+    """Parse the sitemap index and return language-pair URLs.
+
+    Downloads ``sitemap.xml``, collects the ``.xml.gz`` chunk URLs it
+    references, downloads each chunk in turn, and extracts ``<loc>`` URLs
+    matching ``glosbe.com/{from_lang}/{to_lang}/.*``. Results are deduplicated
+    and the search stops once ``max_urls`` URLs have been collected.
+
+    A single bad chunk is skipped (logged to stderr) rather than aborting the
+    whole run.
+
+    Args:
+        url (str): The sitemap index URL (e.g. https://glosbe.com/sitemap.xml).
+        from_lang (str): Source language code (e.g. ``"en"``).
+        to_lang (str): Target language code (e.g. ``"es"``).
+        max_urls (int): Maximum number of URLs to return.
+
+    Returns:
+        list[str]: Up to ``max_urls`` matching URL strings.
     """
-    raise NotImplementedError("retrieve_relevant_urls is implemented in Step 3")
+    if max_urls <= 0:
+        return []
+
+    from_escaped = re.escape(from_lang)
+    to_escaped = re.escape(to_lang)
+    pattern = re.compile(
+        r"^https://glosbe.com/{}/{}/.*$".format(from_escaped, to_escaped)
+    )
+
+    collected = []
+    seen = set()
+
+    try:
+        index_xml = retrieve_sitemap(url)
+    except SitemapError as exc:
+        print(f"Warning: could not retrieve sitemap index {url!r}: {exc}")
+        return collected
+
+    chunk_urls = [
+        loc for loc in _loc_urls(index_xml) if loc.lower().endswith(".xml.gz")
+    ]
+
+    for chunk_url in chunk_urls:
+        if len(collected) >= max_urls:
+            break
+        try:
+            chunk_xml = retrieve_sitemap(chunk_url)
+        except SitemapError as exc:
+            print(f"Warning: skipping chunk {chunk_url!r}: {exc}")
+            continue
+        for loc_url in _loc_urls(chunk_xml):
+            if pattern.match(loc_url) and loc_url not in seen:
+                seen.add(loc_url)
+                collected.append(loc_url)
+                if len(collected) >= max_urls:
+                    break
+
+    return collected
