@@ -1,0 +1,11 @@
+# Glosbe Scraper dependencies
+
+# Runtime
+beautifulsoup4==4.12.3
+lxml==5.2.2
+requests==2.32.3
+selenium==4.23.0
+
+# Development / testing
+pytest==8.3.3
+pytest-mock==3.14.0
