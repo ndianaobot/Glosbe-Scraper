@@ -2,6 +2,15 @@
 
 import pytest
 
+import parse_sitemap as ps
+
+
+@pytest.fixture(autouse=True)
+def reset_rate_limiter():
+    """Reset the rate limiter before each test to avoid test-to-test delays."""
+    ps._rate_limiter._last_request_time.clear()
+    ps._rate_limiter.min_interval = 1.0  # MIN_REQUEST_INTERVAL
+
 
 @pytest.fixture
 def sample_sitemap_index():

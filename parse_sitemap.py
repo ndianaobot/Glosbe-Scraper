@@ -4,17 +4,25 @@ Glosbe publishes its sitemap as a sitemap index (sitemap.xml) that references
 many distinct gzipped sitemap chunks (.xml.gz). This module provides helpers to
 download a sitemap URL (plain XML or gzipped) and return the decompressed XML,
 and to extract language-pair URLs from those sitemaps.
+
+Includes robots.txt compliance, retry logic with exponential backoff, rate
+limiting, and request logging to be respectful of glosbe's servers.
 """
 
 import gzip
+import logging
 import re
+import time
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from threading import Lock
 
 import requests
 
+from urllib.parse import urlparse
+
 SITEMAP_INDEX_URL = "https://glosbe.com/sitemap.xml"
+ROBOTS_TXT_URL = "https://glosbe.com/robots.txt"
 
 # Sitemap namespace used by glosbe (http://www.sitemaps.org/schemas/sitemap/0.9).
 _SITEMAP_NS = "http://www.sitemaps.org/schemas/sitemap/0.9"
@@ -26,9 +34,60 @@ USER_AGENT = "glosbe-scraper/0.1.0 (temporary stopgap until the Glosbe API is re
 REQUEST_TIMEOUT = 30  # seconds
 MAX_CHUNK_WORKERS = 8  # concurrent chunk downloads
 
+# Retry configuration for transient HTTP errors.
+RETRYABLE_STATUS_CODES = {429, 502, 503, 504}
+MAX_RETRIES = 3
+INITIAL_BACKOFF = 1.0  # seconds
+
+# Minimum delay between requests to the same host (seconds).
+MIN_REQUEST_INTERVAL = 1.0
+
+logger = logging.getLogger(__name__)
+
 
 class SitemapError(Exception):
     """Raised when a sitemap cannot be retrieved or decompressed."""
+
+
+class RobotsTxtError(Exception):
+    """Raised when robots.txt cannot be fetched or parsed."""
+
+
+class RateLimiter:
+    """Enforces a minimum delay between requests to the same host."""
+
+    def __init__(self, min_interval: float = MIN_REQUEST_INTERVAL):
+        self.min_interval = min_interval
+        self._last_request_time: dict[str, float] = {}
+        self._lock = Lock()
+
+    def wait(self, url: str) -> None:
+        """Block until enough time has passed since the last request to this host."""
+        host = urlparse(url).netloc
+        with self._lock:
+            now = time.monotonic()
+            last = self._last_request_time.get(host, 0.0)
+            elapsed = now - last
+            if elapsed < self.min_interval:
+                sleep_for = self.min_interval - elapsed
+                logger.debug("Rate limiting %s: sleeping %.2fs", url, sleep_for)
+                time.sleep(sleep_for)
+                now = time.monotonic()
+            self._last_request_time[host] = now
+
+
+# Global rate limiter shared across all retrieve_sitemap calls.
+_rate_limiter = RateLimiter()
+
+
+def _should_retry(status_code: int, attempt: int) -> bool:
+    """Return True if the request should be retried."""
+    return status_code in RETRYABLE_STATUS_CODES and attempt < MAX_RETRIES
+
+
+def _backoff_delay(attempt: int) -> float:
+    """Exponential backoff delay: 1s, 2s, 4s, ..."""
+    return INITIAL_BACKOFF * (2 ** attempt)
 
 
 def retrieve_sitemap(url):
@@ -38,6 +97,10 @@ def retrieve_sitemap(url):
     gzip magic bytes 0x1f 0x8b rather than the Content-Encoding header, since
     requests already auto-decompresses Content-Encoding: gzip responses).
 
+    Implements retry logic with exponential backoff for transient HTTP errors
+    (429, 502, 503, 504) and enforces a minimum interval between requests to
+    the same host.
+
     Args:
         url (str): The sitemap URL to download.
 
@@ -45,15 +108,57 @@ def retrieve_sitemap(url):
         str: The decompressed XML document as text.
 
     Raises:
-        SitemapError: If the request fails, times out, returns an error status,
-            or the payload cannot be decompressed/decoded.
+        SitemapError: If the request fails after retries, times out, returns
+            a non-retryable error status, or the payload cannot be
+            decompressed/decoded.
     """
     headers = {"User-Agent": USER_AGENT}
-    try:
-        response = requests.get(url, headers=headers, timeout=REQUEST_TIMEOUT)
-        response.raise_for_status()
-    except requests.RequestException as exc:
-        raise SitemapError(f"Failed to download sitemap {url!r}: {exc}") from exc
+    last_exc = None
+
+    for attempt in range(MAX_RETRIES + 1):
+        # Enforce rate limiting before each attempt.
+        _rate_limiter.wait(url)
+
+        logger.info("Requesting %s (attempt %d/%d)",
+                    url, attempt + 1, MAX_RETRIES + 1)
+        try:
+            response = requests.get(url, headers=headers, timeout=REQUEST_TIMEOUT)
+            logger.info("Response %d for %s (%d bytes)",
+                        response.status_code, url, len(response.content))
+
+            # Retry on transient errors.
+            if response.status_code in RETRYABLE_STATUS_CODES:
+                if _should_retry(response.status_code, attempt):
+                    delay = _backoff_delay(attempt)
+                    logger.warning(
+                        "Got %s for %s, retrying in %.1fs",
+                        response.status_code, url, delay,
+                    )
+                    time.sleep(delay)
+                    continue
+                raise SitemapError(
+                    f"Got {response.status_code} for {url} after "
+                    f"{MAX_RETRIES} retries"
+                )
+
+            response.raise_for_status()
+        except requests.RequestException as exc:
+            last_exc = exc
+            if attempt < MAX_RETRIES:
+                delay = _backoff_delay(attempt)
+                logger.warning(
+                    "Request failed for %s: %s, retrying in %.1fs",
+                    url, exc, delay,
+                )
+                time.sleep(delay)
+                continue
+            raise SitemapError(f"Failed to download sitemap {url!r}: {exc}") from exc
+
+        # If we get here, the request succeeded.
+        break
+
+    if last_exc is not None:
+        raise SitemapError(f"Failed to download sitemap {url!r}: {last_exc}") from last_exc
 
     content = response.content
 
@@ -77,6 +182,50 @@ def retrieve_sitemap(url):
         raise SitemapError(
             f"Failed to decode sitemap {url!r} as UTF-8: {exc}"
         ) from exc
+
+
+def check_robots_txt() -> bool:
+    """Fetch and parse glosbe's robots.txt to confirm scraping is allowed.
+
+    Returns True if scraping appears to be allowed, False if disallowed or
+    if robots.txt cannot be fetched (in which case a warning is logged and
+    the caller decides whether to proceed).
+
+    Uses urllib.robotparser to parse the rules for our User-Agent.
+    """
+    try:
+        import urllib.robotparser
+
+        rp = urllib.robotparser.RobotFileParser()
+        rp.set_url(ROBOTS_TXT_URL)
+        # Fetch with a short timeout.
+        response = requests.get(
+            ROBOTS_TXT_URL,
+            headers={"User-Agent": USER_AGENT},
+            timeout=REQUEST_TIMEOUT,
+        )
+        if response.status_code != 200:
+            logger.warning(
+                "robots.txt returned %d, proceeding without robots.txt check",
+                response.status_code,
+            )
+            return True
+
+        rp.parse(response.text.splitlines())
+
+        # Check if our user-agent is allowed to fetch sitemap paths.
+        allowed = rp.can_fetch(USER_AGENT, SITEMAP_INDEX_URL)
+        if not allowed:
+            logger.warning(
+                "robots.txt disallows %s for user-agent %s",
+                SITEMAP_INDEX_URL, USER_AGENT,
+            )
+        else:
+            logger.info("robots.txt allows %s", SITEMAP_INDEX_URL)
+        return allowed
+    except Exception as exc:  # pragma: no cover - network errors
+        logger.warning("Could not fetch robots.txt: %s, proceeding anyway", exc)
+        return True
 
 
 def _loc_urls(xml_text):

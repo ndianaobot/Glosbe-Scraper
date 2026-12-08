@@ -202,3 +202,121 @@ class TestRetrieveRelevantUrls:
                 "https://glosbe.com/sitemap.xml", "en", "es", max_urls=10
             )
         assert urls == []
+
+
+class TestRetrieveSitemapRetry:
+    """Tests for retry logic with exponential backoff."""
+
+    def test_retries_on_429_then_succeeds(self):
+        """429 responses are retried and eventually succeed."""
+        call_count = {"n": 0}
+
+        with mock.patch("parse_sitemap.requests.get") as mock_get, \
+             mock.patch("parse_sitemap.time.sleep") as mock_sleep:
+
+            def fake_get(url, **kwargs):
+                call_count["n"] += 1
+                r = mock.Mock()
+                if call_count["n"] <= 2:
+                    r.status_code = 429
+                    r.content = b""
+                    r.headers = {}
+                else:
+                    r.status_code = 200
+                    r.content = b'<?xml version="1.0"?><sitemapindex></sitemapindex>'
+                    r.headers = {}
+                    r.raise_for_status = mock.Mock()
+                return r
+
+            mock_get.side_effect = fake_get
+
+            result = ps.retrieve_sitemap("https://glosbe.com/sitemap.xml")
+
+            assert "<sitemapindex>" in result
+            assert call_count["n"] == 3
+            # 2 backoff sleeps + 2 rate limiter sleeps (same host, 1s min interval)
+            assert mock_sleep.call_count == 4
+
+    def test_gives_up_after_max_retries_on_connection_error(self):
+        """After MAX_RETRIES retries on connection error, raises SitemapError."""
+        import requests
+
+        with mock.patch("parse_sitemap.requests.get") as mock_get, \
+             mock.patch("parse_sitemap.time.sleep"):
+
+            mock_get.side_effect = requests.RequestException("connection error")
+
+            with pytest.raises(ps.SitemapError):
+                ps.retrieve_sitemap("https://glosbe.com/sitemap.xml")
+
+            assert mock_get.call_count == ps.MAX_RETRIES + 1
+
+    def test_gives_up_after_max_retries(self):
+        """After MAX_RETRIES retries on 429, raises SitemapError."""
+        with mock.patch("parse_sitemap.requests.get") as mock_get, \
+             mock.patch("parse_sitemap.time.sleep"):
+
+            mock_response = mock.Mock()
+            mock_response.status_code = 429
+            mock_response.content = b""
+            mock_response.headers = {}
+            mock_get.return_value = mock_response
+
+            with pytest.raises(ps.SitemapError):
+                ps.retrieve_sitemap("https://glosbe.com/sitemap.xml")
+
+            assert mock_get.call_count == ps.MAX_RETRIES + 1
+
+    def test_no_retry_on_404(self):
+        """404 is not retried — raises immediately."""
+        with mock.patch("parse_sitemap.requests.get") as mock_get, \
+             mock.patch("parse_sitemap.time.sleep"):
+
+            mock_response = mock.Mock()
+            mock_response.status_code = 404
+            mock_response.content = b""
+            mock_response.headers = {}
+            mock_response.raise_for_status = mock.Mock(
+                side_effect=ps.SitemapError("404")
+            )
+            mock_get.return_value = mock_response
+
+            with pytest.raises(ps.SitemapError):
+                ps.retrieve_sitemap("https://glosbe.com/sitemap.xml")
+
+            assert mock_get.call_count == 1
+
+
+class TestRobotsTxt:
+    """Tests for check_robots_txt."""
+
+    def test_robots_txt_allows_scraping(self):
+        """When robots.txt allows, check_robots_txt returns True."""
+        with mock.patch("parse_sitemap.requests.get") as mock_get:
+            mock_response = mock.Mock()
+            mock_response.status_code = 200
+            mock_response.text = """User-agent: *
+Disallow: /private/
+Allow: /"""
+            mock_get.return_value = mock_response
+
+            result = ps.check_robots_txt()
+            assert result is True
+
+    def test_robots_txt_non_200_returns_true(self):
+        """Non-200 response logs warning and returns True (proceed anyway)."""
+        with mock.patch("parse_sitemap.requests.get") as mock_get:
+            mock_response = mock.Mock()
+            mock_response.status_code = 404
+            mock_get.return_value = mock_response
+
+            result = ps.check_robots_txt()
+            assert result is True
+
+    def test_robots_txt_fetch_error_returns_true(self):
+        """Fetch error logs warning and returns True (proceed anyway)."""
+        with mock.patch("parse_sitemap.requests.get",
+                        side_effect=Exception("network error")):
+            result = ps.check_robots_txt()
+            assert result is True
+
