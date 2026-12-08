@@ -1,16 +1,20 @@
 """Glosbe word-page data collection.
 
-Provides a class of static methods that visit a Glosbe word page
-(glosbe.com/{from}/{to}/{word}) and scrape the English meaning and example
+Provides a collector class that visits Glosbe word pages
+(glosbe.com/{from}/{to}/{word}) and scrapes the English meaning and example
 sentences using selenium + beautifulsoup4. Results are stored in a dict keyed
 by word:
 
-    {word: {"english_meaning": str, "examples": [str, ...]}}
+    {word: {"english_meaning": str, "examples": [{"from": str, "to": str}]}}
+
+A single browser instance is reused across all words (much faster than
+launching/quitting Firefox per word, and less likely to trigger Cloudflare).
 
 A configurable sleep time is applied between requests to be respectful of
 glosbe's servers.
 """
 
+import logging
 from time import sleep
 
 from bs4 import BeautifulSoup
@@ -22,9 +26,14 @@ from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.common.exceptions import WebDriverException, TimeoutException
 
+logger = logging.getLogger(__name__)
+
 
 class GlosbeCollector:
-    """Static-methods collector for Glosbe word meanings and examples."""
+    """Collector for Glosbe word meanings and examples.
+
+    Reuses a single WebDriver instance across all words in a batch.
+    """
 
     # Selectors verified against a real glosbe word page
     # (https://glosbe.com/en/es/hello) via selenium + Firefox headless.
@@ -38,8 +47,8 @@ class GlosbeCollector:
         ".translation__example",  # example sentence pairs (source + translation)
     ]
 
-    def __init__(self, browser="chrome", headless=True, page_load_timeout=30):
-        """Store browser preferences; the WebDriver is created per request.
+    def __init__(self, browser="firefox", headless=True, page_load_timeout=30):
+        """Store browser preferences. The WebDriver is created lazily on first use.
 
         Args:
             browser (str): "chrome" or "firefox".
@@ -49,96 +58,21 @@ class GlosbeCollector:
         self.browser = browser
         self.headless = headless
         self.page_load_timeout = page_load_timeout
+        self._driver = None
 
     # ------------------------------------------------------------------ #
-    # Public static API
+    # Driver management
     # ------------------------------------------------------------------ #
-    @staticmethod
-    def fetch_word_page(from_lang, to_lang, word, sleep_time=1.0,
-                        browser="chrome", headless=True):
-        """Scrape a single Glosbe word page.
-
-        Args:
-            from_lang (str): source language code (e.g. "en").
-            to_lang (str): target language code (e.g. "es").
-            word (str): the word to look up.
-            sleep_time (float): seconds to sleep after the request.
-            browser (str): "chrome" or "firefox".
-            headless (bool): run headless.
-
-        Returns:
-            dict: {"english_meaning": str, "examples": [str, ...]}.
-                  Missing data is represented by "" and [].
-        """
-        url = f"https://glosbe.com/{from_lang}/{to_lang}/{word}"
-        driver = None
-        try:
-            driver = GlosbeCollector._make_driver(
-                browser=browser, headless=headless
+    def _get_driver(self):
+        """Lazily create and return a WebDriver instance (reused across calls)."""
+        if self._driver is None:
+            self._driver = self._make_driver(
+                browser=self.browser, headless=self.headless
             )
-            driver.set_page_load_timeout(30)
-            driver.get(url)
+            self._driver.set_page_load_timeout(self.page_load_timeout)
+        return self._driver
 
-            # Wait for the page to render meaning/example content.
-            try:
-                WebDriverWait(driver, 10).until(
-                    EC.presence_of_element_located(
-                        (By.CSS_SELECTOR, ".text, .meaning, .example, div.translation")
-                    )
-                )
-            except TimeoutException:
-                # Page may legitimately have no translation; continue and
-                # return empty results rather than crashing.
-                pass
-
-            html = driver.page_source
-        except WebDriverException as exc:
-            print(f"Warning: selenium failed for {url!r}: {exc}")
-            html = ""
-        finally:
-            if driver is not None:
-                try:
-                    driver.quit()
-                except WebDriverException:
-                    pass
-
-        result = GlosbeCollector._parse_html(html)
-        sleep(sleep_time)
-        return result
-
-    @staticmethod
-    def collect_words(words, from_lang, to_lang, sleep_time=1.0,
-                      browser="chrome", headless=True):
-        """Collect meanings and examples for a list of words.
-
-        Args:
-            words (list[str]): words to look up.
-            from_lang (str): source language code.
-            to_lang (str): target language code.
-            sleep_time (float): seconds to sleep between requests.
-            browser (str): "chrome" or "firefox".
-            headless (bool): run headless.
-
-        Returns:
-            dict: {word: {"english_meaning": str, "examples": [str, ...]}}.
-        """
-        data = {}
-        for word in words:
-            data[word] = GlosbeCollector.fetch_word_page(
-                from_lang=from_lang,
-                to_lang=to_lang,
-                word=word,
-                sleep_time=sleep_time,
-                browser=browser,
-                headless=headless,
-            )
-        return data
-
-    # ------------------------------------------------------------------ #
-    # Internals
-    # ------------------------------------------------------------------ #
-    @staticmethod
-    def _make_driver(browser, headless):
+    def _make_driver(self, browser, headless):
         """Create and return a configured WebDriver instance."""
         if browser.lower() == "firefox":
             options = FirefoxOptions()
@@ -157,6 +91,90 @@ class GlosbeCollector:
         )
         return webdriver.Chrome(options=options)
 
+    def close(self):
+        """Quit the WebDriver if it's open."""
+        if self._driver is not None:
+            try:
+                self._driver.quit()
+            except WebDriverException:
+                pass
+            self._driver = None
+
+    # ------------------------------------------------------------------ #
+    # Public API
+    # ------------------------------------------------------------------ #
+    def fetch_word_page(self, from_lang, to_lang, word, sleep_time=1.0):
+        """Scrape a single Glosbe word page using the shared browser.
+
+        Args:
+            from_lang (str): source language code (e.g. "en").
+            to_lang (str): target language code (e.g. "es").
+            word (str): the word to look up.
+            sleep_time (float): seconds to sleep after the request.
+
+        Returns:
+            dict: {"english_meaning": str, "examples": [{"from": str, "to": str}]}.
+                  Missing data is represented by "" and [].
+        """
+        url = f"https://glosbe.com/{from_lang}/{to_lang}/{word}"
+        html = ""
+        try:
+            driver = self._get_driver()
+            driver.get(url)
+
+            # Wait for the page to render meaning/example content.
+            try:
+                WebDriverWait(driver, 10).until(
+                    EC.presence_of_element_located(
+                        (By.CSS_SELECTOR,
+                         ".translation__definition, .translation__item__pharse, "
+                         ".translation__example, .phrase__translation__summary")
+                    )
+                )
+            except TimeoutException:
+                # Page may legitimately have no translation; continue and
+                # return empty results rather than crashing.
+                logger.warning("Timeout waiting for content on %s", url)
+
+            html = driver.page_source
+        except WebDriverException as exc:
+            logger.warning("Selenium failed for %s: %s", url, exc)
+            html = ""
+
+        result = self._parse_html(html)
+        sleep(sleep_time)
+        return result
+
+    def collect_words(self, words, from_lang, to_lang, sleep_time=1.0):
+        """Collect meanings and examples for a list of words.
+
+        Uses a single browser instance reused across all words.
+
+        Args:
+            words (list[str]): words to look up.
+            from_lang (str): source language code.
+            to_lang (str): target language code.
+            sleep_time (float): seconds to sleep between requests.
+
+        Returns:
+            dict: {word: {"english_meaning": str, "examples": [{"from": str, "to": str}]}}.
+        """
+        data = {}
+        total = len(words)
+        for i, word in enumerate(words, 1):
+            logger.info("[%d/%d] Scraping %s -> %s: %s",
+                        i, total, from_lang, to_lang, word)
+            data[word] = self.fetch_word_page(
+                from_lang=from_lang,
+                to_lang=to_lang,
+                word=word,
+                sleep_time=sleep_time,
+            )
+        return data
+
+    # ------------------------------------------------------------------ #
+    # Parsing
+    # ------------------------------------------------------------------ #
     @staticmethod
     def _parse_html(html):
         """Parse HTML into {"english_meaning": str, "examples": [{"from": str, "to": str}, ...]}."""

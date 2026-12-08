@@ -25,7 +25,7 @@ class GlosbeScraper:
     """
 
     def __init__(self, from_lang, to_lang, max_urls=None, sleep_time=1.0,
-                 browser="chrome", headless=True):
+                 browser="firefox", headless=True):
         self.from_lang = from_lang
         self.to_lang = to_lang
         self.max_urls = max_urls
@@ -35,6 +35,13 @@ class GlosbeScraper:
 
         self.urls = []
         self.data = {}
+        self._collector = GlosbeCollector(
+            browser=browser, headless=headless
+        )
+
+    def close(self):
+        """Close the underlying browser."""
+        self._collector.close()
 
     def discover_urls(self):
         """Discover word URLs for the configured language pair.
@@ -77,16 +84,15 @@ class GlosbeScraper:
         target = self.urls if urls is None else urls
         words = [self._word_from_url(u) for u in target]
 
-        collected = GlosbeCollector.collect_words(
+        collected = self._collector.collect_words(
             words=words,
             from_lang=self.from_lang,
             to_lang=self.to_lang,
             sleep_time=self.sleep_time,
-            browser=self.browser,
-            headless=self.headless,
         )
 
         self.data = collected
+        self._collector.close()
         return self.data
 
     def run(self):
