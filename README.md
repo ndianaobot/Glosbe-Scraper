@@ -86,7 +86,7 @@ This is an early-stage project. Core modules implemented so far:
 - `glosbe_scraper.py` — coherent library class tying discovery + collection together
 - `cli.py` — CLI entry point (`glosbe-scraper` console script)
 
-See `prompt.md` for the implementation plan (steps 7–10 remaining).
+See `prompt.md` for the implementation plan (all steps complete).
 
 ## Rate limits & robots.txt
 
