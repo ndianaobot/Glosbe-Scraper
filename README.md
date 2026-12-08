@@ -54,7 +54,14 @@ Example output (`results.json`):
   "hello": {
     "english_meaning": "greeting",
     "examples": [
-      "I said hello to Debby but she totally ignored me. Le dije hola a Debby, pero me ignoró totalmente."
+      {
+        "from": "I said hello to Debby but she totally ignored me.",
+        "to": "Le dije hola a Debby, pero me ignoró totalmente."
+      },
+      {
+        "from": "But Green Arrow wanted me to say hello .",
+        "to": "Pero Flecha Verde me pidió para darte un ¡ Aló !"
+      }
     ]
   }
 }

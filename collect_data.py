@@ -159,7 +159,7 @@ class GlosbeCollector:
 
     @staticmethod
     def _parse_html(html):
-        """Parse HTML into {"english_meaning": str, "examples": [str, ...]}."""
+        """Parse HTML into {"english_meaning": str, "examples": [{"from": str, "to": str}, ...]}."""
         if not html:
             return {"english_meaning": "", "examples": []}
 
@@ -180,12 +180,21 @@ class GlosbeCollector:
         examples = []
         for selector in GlosbeCollector.EXAMPLE_SELECTORS:
             nodes = soup.select(selector)
-            if nodes:   
-                examples = [
-                    n.get_text(" ", strip=True)
-                    for n in nodes
-                    if n.get_text(" ", strip=True)
-                ]
+            if nodes:
+                for node in nodes:
+                    # Each .translation__example contains two <p> elements:
+                    # first = source language sentence, second = target language sentence.
+                    ps = node.find_all("p", recursive=False)
+                    if len(ps) >= 2:
+                        from_text = ps[0].get_text(" ", strip=True)
+                        to_text = ps[1].get_text(" ", strip=True)
+                        if from_text or to_text:
+                            examples.append({"from": from_text, "to": to_text})
+                    elif len(ps) == 1:
+                        # Fallback: single paragraph, treat as from only.
+                        single = ps[0].get_text(" ", strip=True)
+                        if single:
+                            examples.append({"from": single, "to": ""})
                 if examples:
                     break
 
