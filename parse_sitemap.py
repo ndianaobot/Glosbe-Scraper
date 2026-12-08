@@ -96,8 +96,8 @@ def retrieve_relevant_urls(url, from_lang, to_lang, max_urls,
     """Parse the sitemap index and return language-pair URLs.
 
     Downloads ``sitemap.xml``, collects the ``.xml.gz`` chunk URLs it
-    references, downloads chunks concurrently (up to ``max_workers`` at a
-    time), and extracts ``<loc>`` URLs matching
+    references, downloads chunks in batches concurrently (up to
+    ``max_workers`` at a time), and extracts ``<loc>`` URLs matching
     ``glosbe.com/{from_lang}/{to_lang}/.*``. Results are deduplicated and the
     search stops once ``max_urls`` URLs have been collected.
 
@@ -155,20 +155,36 @@ def retrieve_relevant_urls(url, from_lang, to_lang, max_urls,
         ]
         return matches
 
-    with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        future_to_url = {
-            executor.submit(_scan_chunk, chunk_url): chunk_url
-            for chunk_url in chunk_urls
-        }
-        for fut in as_completed(future_to_url):
-            if len(collected) >= max_urls:
-                break
-            chunk_url = future_to_url[fut]
+    executor = ThreadPoolExecutor(max_workers=max_workers)
+    chunk_iter = iter(chunk_urls)
+    pending = {}  # future -> chunk_url
+
+    def submit_batch(target_count):
+        """Submit chunks until we have ``target_count`` in-flight."""
+        while len(pending) < target_count:
+            try:
+                chunk_url = next(chunk_iter)
+            except StopIteration:
+                return False
+            fut = executor.submit(_scan_chunk, chunk_url)
+            pending[fut] = chunk_url
+        return True
+
+    submit_batch(max_workers * 2)
+
+    try:
+        while pending:
+            # Wait for any one in-flight chunk to complete.
+            done_iter = as_completed(list(pending.keys()))
+            fut = next(done_iter)
+            chunk_url = pending.pop(fut)
+
             try:
                 matches = fut.result()
             except Exception as exc:  # pragma: no cover - defensive
                 print(f"Warning: chunk {chunk_url!r} errored: {exc}")
                 matches = []
+
             with lock:
                 for m in matches:
                     if m not in seen:
@@ -176,8 +192,25 @@ def retrieve_relevant_urls(url, from_lang, to_lang, max_urls,
                         collected.append(m)
                         if len(collected) >= max_urls:
                             break
+
             print(f"  ...{len(collected)} URLs found "
                   f"(chunk {chunk_url.split('/')[-1]})")
+
+            if len(collected) >= max_urls:
+                break
+
+            # Refill the pipeline.
+            submit_batch(max_workers * 2)
+
+    except KeyboardInterrupt:
+        print("\nInterrupted — cancelling pending chunk downloads...")
+        for fut in list(pending.keys()):
+            fut.cancel()
+        raise
+
+    finally:
+        # Don't wait for in-flight threads on early exit or interrupt.
+        executor.shutdown(wait=False, cancel_futures=True)
 
     print(f"Discovery complete: {len(collected)} URLs found.")
     return collected
