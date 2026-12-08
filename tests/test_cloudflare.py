@@ -154,26 +154,39 @@ class TestSitemapCloudflareHandling:
 class TestCollectorCloudflareHandling:
     """Tests for Cloudflare detection in collect_data.py."""
 
-    def test_fetch_word_page_fails_immediately_on_challenge_html(self):
-        collector = cd.GlosbeCollector(headless=True)
+    def test_fetch_word_page_allows_transient_challenge_to_resolve(self):
+        """If WebDriverWait succeeds after a transient challenge, scraping succeeds."""
+        collector = cd.GlosbeCollector(headless=True, wait_timeout=15.0)
         mock_driver = mock.Mock()
-        mock_driver.page_source = CLOUDFLARE_CHALLENGE_HTML
+        mock_driver.page_source = (
+            '<html><body><div class="translation__definition">'
+            "<span>greeting</span></div></body></html>"
+        )
 
         with mock.patch.object(collector, "_get_driver", return_value=mock_driver), \
              mock.patch("collect_data.WebDriverWait") as mock_wait, \
-             mock.patch("collect_data.sleep") as mock_sleep:
-            with pytest.raises(CloudflareBlockedError):
-                collector.fetch_word_page("en", "es", "hello", sleep_time=1.0)
+             mock.patch("collect_data.sleep"):
+            result = collector.fetch_word_page("en", "es", "hello", sleep_time=0.01)
 
-        mock_wait.assert_not_called()
-        mock_sleep.assert_not_called()
+        mock_wait.assert_called_once_with(mock_driver, 15.0)
+        assert result["es_meaning"] == "greeting"
+
+    def test_fetch_word_page_uses_per_call_wait_timeout_override(self):
+        collector = cd.GlosbeCollector(headless=True, wait_timeout=10.0)
+        mock_driver = mock.Mock()
+        mock_driver.page_source = "<html></html>"
+
+        with mock.patch.object(collector, "_get_driver", return_value=mock_driver), \
+             mock.patch("collect_data.WebDriverWait") as mock_wait, \
+             mock.patch("collect_data.sleep"):
+            collector.fetch_word_page("en", "es", "hello", sleep_time=0.01, wait_timeout=25.0)
+
+        mock_wait.assert_called_once_with(mock_driver, 25.0)
 
     def test_fetch_word_page_detects_challenge_after_wait_timeout(self):
-        collector = cd.GlosbeCollector(headless=True)
+        collector = cd.GlosbeCollector(headless=True, wait_timeout=12.0)
         mock_driver = mock.Mock()
-        type(mock_driver).page_source = mock.PropertyMock(
-            side_effect=["<html></html>", CLOUDFLARE_CHALLENGE_HTML]
-        )
+        mock_driver.page_source = CLOUDFLARE_CHALLENGE_HTML
 
         with mock.patch.object(collector, "_get_driver", return_value=mock_driver), \
              mock.patch("collect_data.WebDriverWait") as mock_wait, \
@@ -182,6 +195,7 @@ class TestCollectorCloudflareHandling:
             with pytest.raises(CloudflareBlockedError):
                 collector.fetch_word_page("en", "es", "hello", sleep_time=1.0)
 
+        mock_wait.assert_called_once_with(mock_driver, 12.0)
         mock_sleep.assert_not_called()
 
     def test_collect_words_stops_on_first_cloudflare_block(self):
@@ -229,3 +243,18 @@ class TestScraperAndCliCloudflareHandling:
         captured = capsys.readouterr()
         assert "Cloudflare" in captured.err
         assert captured.out == ""
+
+    def test_cli_passes_wait_timeout_to_scraper(self, capsys):
+        with mock.patch("cli.GlosbeScraper") as mock_scraper_cls:
+            instance = mock_scraper_cls.return_value
+            instance.run.return_value = {}
+            exit_code = cli.main(["--from", "en", "--to", "es", "--wait-timeout", "25"])
+
+        assert exit_code == 0
+        assert mock_scraper_cls.call_args.kwargs["wait_timeout"] == 25.0
+        capsys.readouterr()
+
+    def test_cli_rejects_nonpositive_wait_timeout(self):
+        with pytest.raises(SystemExit) as exc_info:
+            cli.main(["--from", "en", "--to", "es", "--wait-timeout", "0"])
+        assert exc_info.value.code == 2

@@ -26,11 +26,14 @@ class GlosbeScraper:
             discovery. Defaults to 8.
         chunk_search_range (tuple[int, int] | None): optional
             (start, end) chunk index range to search during discovery.
+        wait_timeout (float): seconds to wait for page content (and allow
+            transient Cloudflare checks to resolve) before timing out.
+            Defaults to 10.0.
     """
 
     def __init__(self, from_lang, to_lang, max_urls=None, sleep_time=1.0,
                  browser="firefox", headless=True,
-                 max_workers=8, chunk_search_range=None):
+                 max_workers=8, chunk_search_range=None, wait_timeout=10.0):
         self.from_lang = from_lang
         self.to_lang = to_lang
         self.max_urls = max_urls
@@ -39,11 +42,12 @@ class GlosbeScraper:
         self.headless = headless
         self.max_workers = max_workers
         self.chunk_search_range = chunk_search_range
+        self.wait_timeout = wait_timeout
 
         self.urls = []
         self.data = {}
         self._collector = GlosbeCollector(
-            browser=browser, headless=headless
+            browser=browser, headless=headless, wait_timeout=wait_timeout
         )
 
     def close(self):
