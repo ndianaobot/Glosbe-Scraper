@@ -98,4 +98,6 @@ Be respectful of glosbe's servers. The scraper uses the following safeguards:
 - **Concurrent discovery**: Sitemap chunks are downloaded in parallel (default 8 workers) but each request is rate-limited
 - **Configurable sleep**: `--sleep` controls delay between word scrapes (default 1.0s)
 
+> **Note:** Cloudflare may block automated requests to glosbe.com (including from VPNs). If the scraper hangs during discovery or scraping, try a smaller `--max-urls`, lower `--max-workers`, or wait and retry later.
+
 `examples/` and `*.json` are gitignored — do not commit downloaded sitemaps or scraped output.
